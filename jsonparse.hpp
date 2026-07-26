@@ -17,6 +17,8 @@
 #include <variant>
 #include <vector>
 
+namespace json {
+
 enum class TokenType {
     Unknown,
     LeftBrace,      // {
@@ -229,14 +231,14 @@ struct JsonValue {
 
 };
 
-class JsonParser {
+class Parser {
 public:
-    JsonParser(std::string_view source) : pos{0} {
+    Parser(std::string_view source) : pos{0} {
         Lexer lexer(source);
         tokens = lexer.tokenize();
     }
 
-    JsonParser(std::vector<Token> tokens) : tokens(std::move(tokens)), pos{0} {}
+    Parser(std::vector<Token> tokens) : tokens(std::move(tokens)), pos{0} {}
 
     JsonValue parse() {
         pos = 0;
@@ -356,3 +358,5 @@ private:
         return std::string(token.value);
     }
 };
+
+}
