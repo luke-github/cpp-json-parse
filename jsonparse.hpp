@@ -1,3 +1,10 @@
+#ifdef TRACY_ENABLE
+#include "third_party/tracy/public/tracy/Tracy.hpp"
+#else
+#define ZoneScoped
+#endif
+
+
 #include <array>
 #include <cctype>
 #include <charconv>
@@ -67,6 +74,7 @@ public:
     Lexer(std::string_view source) : input(source), pos{0} {}
 
     std::vector<Token> tokenize() {
+        ZoneScoped;
         pos = 0;
         std::vector<Token> tokens;
         tokens.reserve(input.size() / 3);
@@ -144,6 +152,7 @@ private:
     bool atEnd() { return pos >= input.size(); }
 
     Token tokenize_string() {
+        ZoneScoped;
         const size_t begin = pos;
         advance();
         bool escape = false;
@@ -160,6 +169,7 @@ private:
     }
 
     Token tokenize_number() {
+        ZoneScoped;
         const size_t begin = pos;
         if (peek() == '-') {
             advance();
@@ -243,6 +253,7 @@ private:
 
     //parses anything that comes after a key
     JsonValue parse_value() {
+        ZoneScoped;
         const Token token = peek();
         // std::cout << "pos: " << pos << ", token type: " << static_cast<int>(token.type) << ", token value: " << token.value << "\n";
         switch (token.type) {
@@ -287,6 +298,7 @@ private:
 
     //parses any object, always called when on '{'
     JsonValue parse_object() {
+        ZoneScoped;
         advance(); //advance '{'
         JsonValue::Object object;
         while (peek().type != TokenType::RightBrace) {
@@ -303,6 +315,7 @@ private:
     }
 
     JsonValue parse_array() {
+        ZoneScoped;
         advance(); //advance '['
         JsonValue::Array arr;
         while (peek().type != TokenType::RightBracket) {
@@ -317,6 +330,7 @@ private:
     }
 
     JsonValue parse_number() {
+        ZoneScoped;
         Token token = peek();
         std::string_view sv = token.value;
 
@@ -336,6 +350,7 @@ private:
     }
 
     std::string parse_string() {
+        ZoneScoped;
         Token token = peek();
         advance(); //advance past the string token
         return std::string(token.value);
