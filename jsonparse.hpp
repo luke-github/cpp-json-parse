@@ -1,3 +1,4 @@
+#include <fstream>
 #ifdef TRACY_ENABLE
 #include "third_party/tracy/public/tracy/Tracy.hpp"
 #else
@@ -358,5 +359,43 @@ private:
         return std::string(token.value);
     }
 };
+
+struct JsonDocument {
+    std::string source;
+    JsonValue root;
+
+    JsonDocument() = default;
+    JsonDocument(const JsonDocument&) = delete;
+    JsonDocument& operator=(const JsonDocument&) = delete;
+    JsonDocument(JsonDocument&&) = default;
+    JsonDocument& operator=(JsonDocument&&) = default;
+};
+
+inline JsonDocument parse_string(std::string source) {
+    JsonDocument doc;
+    doc.source = std::move(source);
+    Lexer lexer(doc.source);
+    auto tokens = lexer.tokenize();
+    Parser parser(std::move(tokens));
+    doc.root = parser.parse();
+    return doc;
+}
+
+inline JsonDocument parse_file(const std::string& path) {
+    std::ifstream file(path);
+    if (!file) {
+        throw std::runtime_error("Could not open file: " + path);
+    }
+    std::string source((std::istreambuf_iterator<char>(file)), 
+                        std::istreambuf_iterator<char>());
+    return parse_string(std::move(source));
+}
+
+inline JsonDocument parse_view(std::string_view source) {
+    Lexer lexer(source);
+    auto tokens = lexer.tokenize();
+    Parser parser(std::move(tokens));
+    return JsonDocument{ std::string(source), parser.parse() };
+}
 
 }
