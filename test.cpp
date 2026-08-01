@@ -9,27 +9,20 @@
 #include <iostream>
 
 int main(int argc, char* argv[]) {
-    if (argc < 2) {
-        std::cerr << "usage: parser <file.json>\n";
-        return 1;
-    }
 
-    std::ifstream file(argv[1]);
-    if (!file) {
-        std::cerr << "Could not open file: " << argv[1];
-    }
 
-    std::string source((std::istreambuf_iterator<char>(file)), 
-                        std::istreambuf_iterator<char>());
+    typedef unsigned char v8c __attribute__ (( vector_size(32) ));
 
-    for (int i = 0; i < 1000; ++i) {
-        FrameMark;
-        auto doc = json::parse_view(source);
-    }
+    v8c a = {'[', '"', 'f', '}'};
+    v8c b = {'[', 'f', 't', '}'};
 
-    try {
-    } catch (const std::bad_variant_access& e) {
-        std::cerr << "Error: " << e.what() << "\n";
+    v8c c;
+    c = a == b;
+
+    for (int i = 0; i < 4; i++) {
+        if (c[i]) {
+            std::cout << "Match at index " << i << std::endl;
+        }
     }
 
     return 0;
