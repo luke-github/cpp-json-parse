@@ -1,3 +1,4 @@
+#include <cstdint>
 #ifdef TRACY_ENABLE
 #include "third_party/tracy/public/tracy/Tracy.hpp"
 #else
@@ -10,19 +11,26 @@
 
 int main(int argc, char* argv[]) {
 
+    std::string jsonString = R"({
+  "success": true,
+  "player": {
+    "uuid": "3fa85f6457174562b3fc2c963f66afa6",
+    "displayname": "string",
+    "rank": "ADMIN",
+    "packageRank": "MVP_PLUS",
+    "newPackageRank": "MVP_PLUS",
+    "monthlyPackageRank": "SUPERSTAR",
+    "firstLogin": 0,
+    "lastLogin": 0,
+    "lastLogout": 0,
+    "stats": {}
+  }
+})";
 
-    typedef unsigned char v8c __attribute__ (( vector_size(32) ));
+    json::JsonDocument doc = json::parse_string(jsonString);
 
-    v8c a = {'[', '"', 'f', '}'};
-    v8c b = {'[', 'f', 't', '}'};
-
-    v8c c;
-    c = a == b;
-
-    for (int i = 0; i < 4; i++) {
-        if (c[i]) {
-            std::cout << "Match at index " << i << std::endl;
-        }
+    for (uint32_t n : doc.parsed.structuralIndices) {
+        std::cout << n << " " << jsonString[n] << "\n";
     }
 
     return 0;
