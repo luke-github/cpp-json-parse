@@ -45,9 +45,14 @@ int main(int argc, char* argv[]) {
     json::JsonDocument doc = json::parse_string(jsonString);
 
     #ifdef TRACY_ENABLE
+    std::ifstream file("samples/twitter.json");
+    std::string source((std::istreambuf_iterator<char>(file)),
+                        std::istreambuf_iterator<char>());
     for (int i = 0; i < 1000; ++i) {
         ZoneScoped;
-        json::JsonDocument doc = json::parse_file("samples/twitter.json");
+        std::string padded = source;
+        padded.resize(padded.size() + 32, '\0');
+        json::JsonDocument doc = json::parse_string(std::move(padded));
     }
     #endif
 
