@@ -1,6 +1,9 @@
 #include <cstdint>
+#include <cstring>
 #include <emmintrin.h>
 #include <fstream>
+#include <iostream>
+#include <stack>
 #ifdef TRACY_ENABLE
 #include "third_party/tracy/public/tracy/Tracy.hpp"
 #else
@@ -21,8 +24,6 @@ namespace json {
 struct ParsedDocument {
     std::string source;
     std::vector<uint64_t> tape;
-    //temp
-    std::vector<uint32_t> structuralIndices;
 };
 
 class JsonValue {
@@ -57,9 +58,23 @@ struct JsonDocument {
     }
 };
 
+enum class TapeType : uint64_t {
+    Null = 'n',
+    True = 't',
+    False = 'f',
+    Integer = 'i',
+    Float = 'd',
+    ArrayStart = '[',
+    ArrayEnd = ']',
+    ObjectStart = '{',
+    ObjectEnd = '}',
+    String = '"',
+    EndOfDocument = 'r',
+};
 
 class Parser {
     ParsedDocument& doc;
+    std::vector<uint32_t> structuralIndices;
 public:
     Parser(ParsedDocument& docIn) : doc(docIn) {
         //should avoid any resizes
@@ -67,82 +82,231 @@ public:
 
     void parse() {
         ZoneScoped;
-        doc.structuralIndices = buildStructuralArray();
+        buildStructuralIndices();
+        buildTape();
     }
-private:
-    std::vector<uint32_t> buildStructuralArray() {
-        ZoneScoped;
-        //build the array of structural character indices
-        std::vector<uint32_t> structuralIndices;
-        structuralIndices.reserve(doc.source.size() / 8);
 
+private:
+    void buildStructuralIndices() {
         const __m128i lowTable128 = _mm_setr_epi8(16, 0, 0, 0, 0, 0, 0, 0,
-                                         0, 8, 10, 4, 1, 12, 0, 0);
+                                                0, 8, 10, 4, 1, 12, 0, 0);
         const __m256i lowTable = _mm256_broadcastsi128_si256(lowTable128);
 
         const __m128i highTable128 = _mm_setr_epi8(8, 0, 17, 2, 0, 4, 0, 4,
-                                          0, 0, 0, 0, 0, 0, 0, 0);
+                                                    0, 0, 0, 0, 0, 0, 0, 0);
         const __m256i highTable = _mm256_broadcastsi128_si256(highTable128);
 
+        size_t realSize = doc.source.size() - 32;
+        structuralIndices.reserve(realSize / 8);
 
+        uint32_t prev_in_string = 0;
 
-        for (int i = 0; i < doc.source.size(); i += CHUNK_SIZE) {
-            __m256i chunk = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(&doc.source[i]));
-            
-            //compare to the characters we care about
-            //need nibbles
-            //7b 7d 5b 5d -> {}[]
-            //3a -> :
-            //2c -> ,
-            //9 a d AND 20 -> whitespace, two sets
-            //everything else is something we dont care about
+        for (size_t i = 0; i < realSize; i += 32) {
+            __m256i chunk = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(doc.source.data() + i));
 
-            const __m256i lowNibbles = _mm256_and_si256(chunk, _mm256_set1_epi8(0x0f));
-            const __m256i highNibbles = _mm256_and_si256(_mm256_srli_epi16(chunk, 4), _mm256_set1_epi8(0x0f));
+            // nibble classification
+            __m256i lowNibbles  = _mm256_and_si256(chunk, _mm256_set1_epi8(0x0f));
+            __m256i highNibbles = _mm256_and_si256(_mm256_srli_epi16(chunk, 4), _mm256_set1_epi8(0x0f));
+            __m256i lowLookup   = _mm256_shuffle_epi8(lowTable, lowNibbles);
+            __m256i highLookup  = _mm256_shuffle_epi8(highTable, highNibbles);
+            __m256i classified  = _mm256_and_si256(lowLookup, highLookup);
 
-            const __m256i lowLookup = _mm256_shuffle_epi8(lowTable, lowNibbles);
-            const __m256i highLookup = _mm256_shuffle_epi8(highTable, highNibbles);
+            // extract structural mask (bits 0-2)
+            __m256i structuralVec = _mm256_and_si256(classified, _mm256_set1_epi8(0b00000111));
+            __m256i structuralNz  = _mm256_cmpgt_epi8(structuralVec, _mm256_setzero_si256());
+            uint32_t S = _mm256_movemask_epi8(structuralNz);
 
-            //all chars in vector end up getting mapped to a num 1, 2, 4, 8, 16, or 0
-            const __m256i classified = _mm256_and_si256(lowLookup, highLookup);
-            const __m256i structural = _mm256_and_si256(classified, _mm256_set1_epi8(0b111)); //compare with 0b111 -> this is a structural char
-            const __m256i whitespace = _mm256_and_si256(classified, _mm256_set1_epi8(0b11000)); //compare with 0b11000 -> this is a whitespace char
+            // extract whitespace mask (bits 3-4)
+            __m256i whitespaceVec = _mm256_and_si256(classified, _mm256_set1_epi8(0b00011000));
+            __m256i whitespaceNz  = _mm256_cmpgt_epi8(whitespaceVec, _mm256_setzero_si256());
+            uint32_t W = _mm256_movemask_epi8(whitespaceNz);
 
-            //the movemask instruction only checks the 7th bit,
-            //  so this is an intermediate that makes anything nonzero have 7th bit set
-            const __m256i structural2 = _mm256_cmpgt_epi8(structural, _mm256_setzero_si256());
+            // extract quote mask
+            __m256i quoteVec = _mm256_cmpeq_epi8(chunk, _mm256_set1_epi8('"'));
+            uint32_t Q = _mm256_movemask_epi8(quoteVec);
 
-            //vector is turned into a single 32-bit mask, where each bit corresponds to a byte in the vector
-            //  if bit is 1, that char is structural, if 0, it is not
-            uint32_t mask = _mm256_movemask_epi8(structural2);
+            // build string region mask with carry from previous chunk
+            // this would typically rely on the validated quotes concept, but we're ignoring that
+            //   and treating all quotes as valid
+            uint32_t R = Q;
+            R ^= R << 1;
+            R ^= R << 2;
+            R ^= R << 4;
+            R ^= R << 8;
+            R ^= R << 16;
+            R ^= prev_in_string;
+            prev_in_string = (uint32_t)(-(int32_t)(R >> 31));
 
-            while (mask) {
-                uint32_t index = __builtin_ctz(mask);
-                structuralIndices.push_back(i + index);
-                mask &= mask - 1; //clear the least significant bit
+            // pseudostructural algorithm from SIMDJSON paper
+            S = S & ~R;
+            S = S | Q;
+            uint32_t P = S | W;
+            P = P << 1;
+            P &= ~W & ~R;
+            S = S | P;
+            S &= ~(Q & ~R);
+
+            // extract indices
+            while (S) {
+                const uint32_t bit = __builtin_ctz(S);
+                const uint32_t idx = i + bit;
+                if (idx < realSize) {
+                    structuralIndices.push_back(i + bit);
+                }
+                S &= S - 1;
+            }
+        }
+
+    }
+
+    void buildTape() {
+        ZoneScoped;
+        //build the tape of values
+        std::vector<uint64_t> tape;
+        tape.reserve(doc.source.size() / 8);
+
+        std::stack<size_t> openStack;
+
+        for (uint32_t idx : structuralIndices) {
+
+            const char c = doc.source[idx];
+
+            switch (c) {
+                case '{':
+                    openStack.push(doc.tape.size());
+                    doc.tape.push_back((uint64_t)TapeType::ObjectStart << 56);
+                    break;
+                case '}': {
+                    size_t matchIdx = openStack.top(); openStack.pop();
+                    doc.tape[matchIdx] |= doc.tape.size();
+                    doc.tape.push_back(((uint64_t)TapeType::ObjectEnd<< 56) | matchIdx);
+                    break;
+                }
+                case '[':
+                    openStack.push(doc.tape.size());
+                    doc.tape.push_back((uint64_t)TapeType::ArrayStart<< 56);
+                    break;
+                case ']': {
+                    size_t matchIdx = openStack.top(); openStack.pop();
+                    doc.tape[matchIdx] |= doc.tape.size();
+                    doc.tape.push_back(((uint64_t)TapeType::ArrayEnd<< 56) | matchIdx);
+                    break;
+                }
+                case '"':
+                    doc.tape.push_back(((uint64_t)TapeType::String << 56) | idx);
+                    break;
+                case ':':
+                case ',':
+                    break;
+                case 't':
+                    doc.tape.push_back((uint64_t)TapeType::True << 56);
+                    break;
+                case 'f':
+                    doc.tape.push_back((uint64_t)TapeType::False << 56);
+                    break;
+                case 'n':
+                    doc.tape.push_back((uint64_t)TapeType::Null << 56);
+                    break;
+                default:
+                    parseNumber(idx);
+                    break;
             }
 
         }
 
-        return structuralIndices;
+        doc.tape.push_back((uint64_t)TapeType::EndOfDocument << 56);
+    }
+
+    // parse up to 8 digits at once using SIMD
+    uint32_t parse8Digits(const char* p) {
+        __m128i chunk = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
+        
+        // subtract '0' from each digit character
+        __m128i zeros = _mm_set1_epi8('0');
+        chunk = _mm_sub_epi8(chunk, zeros);
+        
+        // multiply alternating digits by 10 and add to neighbor
+        // [d0,d1,d2,d3,d4,d5,d6,d7] -> [d0*10+d1, d2*10+d3, ...]
+        __m128i mult1 = _mm_set_epi8(1,10,1,10,1,10,1,10,1,10,1,10,1,10,1,10);
+        chunk = _mm_maddubs_epi16(chunk, mult1);
+        
+        // multiply alternating 16-bit values by 100 and add to neighbor
+        // [v0,v1,v2,v3] -> [v0*100+v1, v2*100+v3]
+        __m128i mult2 = _mm_set_epi16(1,100,1,100,1,100,1,100);
+        chunk = _mm_madd_epi16(chunk, mult2);
+        
+        // pack 32-bit to 16-bit
+        chunk = _mm_packus_epi32(chunk, chunk);
+        
+        // multiply alternating 16-bit values by 10000 and add
+        __m128i mult3 = _mm_set_epi16(1,10000,1,10000,1,10000,1,10000);
+        chunk = _mm_madd_epi16(chunk, mult3);
+        
+        return _mm_cvtsi128_si32(chunk);
+    }
+
+    void parseNumber(uint32_t idx) {
+        const char* p = doc.source.data() + idx;
+        bool negative = *p == '-';
+        if (negative) p++;
+        
+        const char* start = p;
+        while (*p >= '0' && *p <= '9') p++;
+        size_t numDigits = p - start;
+        
+        if (*p == '.' || *p == 'e' || *p == 'E') {
+            char* end;
+            double dval = std::strtod(doc.source.data() + idx, &end);
+            uint64_t bits;
+            std::memcpy(&bits, &dval, sizeof(double));
+            doc.tape.push_back((uint64_t)TapeType::Float << 56);
+            doc.tape.push_back(bits);
+            return;
+        }
+        
+        p = start;
+        int64_t result = 0;
+        if (numDigits >= 8) {
+            result = parse8Digits(p);
+            if (numDigits >= 16) {
+                result = result * 100000000LL + parse8Digits(p + 8);
+            }
+        } else {
+            char* end;
+            result = std::strtoll(doc.source.data() + idx, &end, 10);
+        }
+        
+        if (negative) result = -result;
+        doc.tape.push_back(((uint64_t)TapeType::Integer << 56) | (uint64_t)result);
     }
 };
 
+//TODO: optimize for memory usage
 inline JsonDocument parse_string(std::string source) {
+    ZoneScoped;
+    source.reserve(source.size() + 32);
+    source.resize(source.size() + 32, '\0');
+    
     JsonDocument doc;
-    doc.parsed.source = std::move(source); // parser takes ownership
+    doc.parsed.source = std::move(source);
     Parser parser(doc.parsed);
     parser.parse();
     return doc;
 }
 
-//probably bad optimization
 inline JsonDocument parse_file(const std::string& path) {
-    std::ifstream file(path);
+    ZoneScoped;
+    std::ifstream file(path, std::ios::ate);
     if (!file) throw std::runtime_error("Could not open file: " + path);
-    std::string source((std::istreambuf_iterator<char>(file)),
-                        std::istreambuf_iterator<char>());
-    source.resize(source.size() + 32, '\0'); // padding
+    
+    size_t fileSize = file.tellg();
+    file.seekg(0);
+    
+    std::string source;
+    source.reserve(fileSize + 32);
+    source.assign((std::istreambuf_iterator<char>(file)),
+                   std::istreambuf_iterator<char>());
+    
     return parse_string(std::move(source));
 }
 
