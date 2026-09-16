@@ -8,6 +8,7 @@
 #include "third_party/tracy/public/tracy/Tracy.hpp"
 #else
 #define ZoneScoped
+#define ZoneScopedN
 #endif
 
 #define CHUNK_SIZE 32 //avx2 processes 256 bits at a time, so 32 bytes
@@ -38,7 +39,7 @@ public:
     JsonValue operator[](std::string_view key) const;
     JsonValue operator[](size_t index) const;
     std::string_view getString() const;
-    //parse floats on demand because they're annoying, look into fast_float library
+    // TODO: parse floats on demand because they're annoying, look into fast_float library
     double getDouble() const;
     int64_t getInt() const;
     bool getBool() const;
@@ -173,41 +174,55 @@ private:
             const char c = doc.source[idx];
 
             switch (c) {
-                case '{':
+                case '{': {
+                    // ZoneScopedN("ObjectStart");
                     openStack.push(doc.tape.size());
                     doc.tape.push_back((uint64_t)TapeType::ObjectStart << 56);
                     break;
+                }
                 case '}': {
+                    // ZoneScopedN("ObjectEnd");
                     size_t matchIdx = openStack.top(); openStack.pop();
                     doc.tape[matchIdx] |= doc.tape.size();
                     doc.tape.push_back(((uint64_t)TapeType::ObjectEnd<< 56) | matchIdx);
                     break;
                 }
-                case '[':
+                case '[': {
+                    // ZoneScopedN("ArrayStart");
                     openStack.push(doc.tape.size());
                     doc.tape.push_back((uint64_t)TapeType::ArrayStart<< 56);
                     break;
+                }
                 case ']': {
+                    // ZoneScopedN("ArrayEnd");
                     size_t matchIdx = openStack.top(); openStack.pop();
                     doc.tape[matchIdx] |= doc.tape.size();
                     doc.tape.push_back(((uint64_t)TapeType::ArrayEnd<< 56) | matchIdx);
                     break;
                 }
-                case '"':
+                case '"': {
+                    // ZoneScopedN("String");
                     doc.tape.push_back(((uint64_t)TapeType::String << 56) | idx);
                     break;
+                }
                 case ':':
                 case ',':
                     break;
-                case 't':
+                case 't': {
+                    // ZoneScopedN("True");
                     doc.tape.push_back((uint64_t)TapeType::True << 56);
                     break;
-                case 'f':
+                }
+                case 'f': {
+                    // ZoneScopedN("False");
                     doc.tape.push_back((uint64_t)TapeType::False << 56);
                     break;
-                case 'n':
+                }
+                case 'n': {
+                    // ZoneScopedN("Null");
                     doc.tape.push_back((uint64_t)TapeType::Null << 56);
                     break;
+                }
                 default:
                     parseNumberLazy(idx);
                     break;
