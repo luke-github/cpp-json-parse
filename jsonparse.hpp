@@ -3,7 +3,6 @@
 #include <emmintrin.h>
 #include <fstream>
 #include <iostream>
-#include <stack>
 #ifdef TRACY_ENABLE
 #include "third_party/tracy/public/tracy/Tracy.hpp"
 #else
@@ -165,9 +164,10 @@ private:
     void buildTape() {
         ZoneScoped;
         //build the tape of values
-        doc.tape.reserve(doc.source.size() / 8);
+        doc.tape.reserve(structuralIndices.size() + 1);
 
-        std::stack<size_t> openStack;
+        std::vector<size_t> openStack;
+        openStack.reserve(64);
 
         for (uint32_t idx : structuralIndices) {
 
@@ -176,26 +176,28 @@ private:
             switch (c) {
                 case '{': {
                     // ZoneScopedN("ObjectStart");
-                    openStack.push(doc.tape.size());
+                    openStack.push_back(doc.tape.size());
                     doc.tape.push_back((uint64_t)TapeType::ObjectStart << 56);
                     break;
                 }
                 case '}': {
                     // ZoneScopedN("ObjectEnd");
-                    size_t matchIdx = openStack.top(); openStack.pop();
+                    size_t matchIdx = openStack.back();
+                    openStack.pop_back();
                     doc.tape[matchIdx] |= doc.tape.size();
                     doc.tape.push_back(((uint64_t)TapeType::ObjectEnd<< 56) | matchIdx);
                     break;
                 }
                 case '[': {
                     // ZoneScopedN("ArrayStart");
-                    openStack.push(doc.tape.size());
+                    openStack.push_back(doc.tape.size());
                     doc.tape.push_back((uint64_t)TapeType::ArrayStart<< 56);
                     break;
                 }
                 case ']': {
                     // ZoneScopedN("ArrayEnd");
-                    size_t matchIdx = openStack.top(); openStack.pop();
+                    size_t matchIdx = openStack.back();
+                    openStack.pop_back();
                     doc.tape[matchIdx] |= doc.tape.size();
                     doc.tape.push_back(((uint64_t)TapeType::ArrayEnd<< 56) | matchIdx);
                     break;
@@ -296,10 +298,10 @@ private:
     }
 };
 
-//TODO: optimize for memory usage
+//TODO: optimize both for memory usage
+
 inline JsonDocument parse_string(std::string source) {
     ZoneScoped;
-    source.reserve(source.size() + 32);
     source.resize(source.size() + 32, '\0');
     
     JsonDocument doc;
