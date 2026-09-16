@@ -38,6 +38,7 @@ public:
     JsonValue operator[](std::string_view key) const;
     JsonValue operator[](size_t index) const;
     std::string_view getString() const;
+    //parse floats on demand because they're annoying, look into fast_float library
     double getDouble() const;
     int64_t getInt() const;
     bool getBool() const;
@@ -88,6 +89,7 @@ public:
 
 private:
     void buildStructuralIndices() {
+        ZoneScoped;
         const __m128i lowTable128 = _mm_setr_epi8(16, 0, 0, 0, 0, 0, 0, 0,
                                                 0, 8, 10, 4, 1, 12, 0, 0);
         const __m256i lowTable = _mm256_broadcastsi128_si256(lowTable128);
@@ -162,8 +164,7 @@ private:
     void buildTape() {
         ZoneScoped;
         //build the tape of values
-        std::vector<uint64_t> tape;
-        tape.reserve(doc.source.size() / 8);
+        doc.tape.reserve(doc.source.size() / 8);
 
         std::stack<size_t> openStack;
 
@@ -208,7 +209,7 @@ private:
                     doc.tape.push_back((uint64_t)TapeType::Null << 56);
                     break;
                 default:
-                    parseNumber(idx);
+                    parseNumberLazy(idx);
                     break;
             }
 
@@ -219,6 +220,7 @@ private:
 
     // parse up to 8 digits at once using SIMD
     uint32_t parse8Digits(const char* p) {
+        ZoneScoped;
         __m128i chunk = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
         
         // subtract '0' from each digit character
@@ -245,39 +247,37 @@ private:
         return _mm_cvtsi128_si32(chunk);
     }
 
-    void parseNumber(uint32_t idx) {
+    void parseNumberLazy(uint32_t idx) {
+        ZoneScoped;
         const char* p = doc.source.data() + idx;
         bool negative = *p == '-';
         if (negative) p++;
         
         const char* start = p;
-        while (*p >= '0' && *p <= '9') p++;
-        size_t numDigits = p - start;
+        while (*p >= '0' && *p <= '9') {
+            p++;
+        }
         
         if (*p == '.' || *p == 'e' || *p == 'E') {
-            char* end;
-            double dval = std::strtod(doc.source.data() + idx, &end);
-            uint64_t bits;
-            std::memcpy(&bits, &dval, sizeof(double));
-            doc.tape.push_back((uint64_t)TapeType::Float << 56);
-            doc.tape.push_back(bits);
-            return;
-        }
-        
-        p = start;
-        int64_t result = 0;
-        if (numDigits >= 8) {
-            result = parse8Digits(p);
-            if (numDigits >= 16) {
-                result = result * 100000000LL + parse8Digits(p + 8);
-            }
+            // lazy float - just store offset, parse on access
+            doc.tape.push_back((uint64_t)TapeType::Float << 56 | idx);
         } else {
-            char* end;
-            result = std::strtoll(doc.source.data() + idx, &end, 10);
+            // eager int - parse now
+            size_t numDigits = p - start;
+            int64_t result = 0;
+            if (numDigits >= 8) {
+                result = parse8Digits(start);
+                if (numDigits >= 16) {
+                    result = result * 100000000LL + parse8Digits(start + 8);
+                }
+            } else {
+                for (size_t i = 0; i < numDigits; i++) {
+                    result = result * 10 + (start[i] - '0');
+                }
+            }
+            if (negative) result = -result;
+            doc.tape.push_back(((uint64_t)TapeType::Integer << 56) | (uint64_t)result);
         }
-        
-        if (negative) result = -result;
-        doc.tape.push_back(((uint64_t)TapeType::Integer << 56) | (uint64_t)result);
     }
 };
 
