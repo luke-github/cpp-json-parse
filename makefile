@@ -1,7 +1,7 @@
 CXX = g++
 CXXFLAGS = -std=c++17 -march=native
 
-SOURCES = test.cpp third_party/tracy/public/TracyClient.cpp
+SOURCES = test.cpp third_party/tracy/public/TracyClient.cpp third_party/simdjson/singleheader/simdjson.cpp
 TARGET = parser
 
 quick:

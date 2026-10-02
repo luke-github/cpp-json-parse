@@ -237,7 +237,7 @@ private:
 
     // parse up to 8 digits at once using SIMD
     uint32_t parse8Digits(const char* p) {
-        ZoneScoped;
+        // ZoneScoped;
         __m128i chunk = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
         
         // subtract '0' from each digit character
@@ -265,7 +265,7 @@ private:
     }
 
     void parseNumberLazy(uint32_t idx) {
-        ZoneScoped;
+        // ZoneScoped;
         const char* p = doc.source.data() + idx;
         bool negative = *p == '-';
         if (negative) p++;
@@ -301,7 +301,7 @@ private:
 //TODO: optimize both for memory usage
 
 inline JsonDocument parse_string(std::string source) {
-    ZoneScoped;
+    // ZoneScoped;
     source.resize(source.size() + 32, '\0');
     
     JsonDocument doc;
@@ -312,7 +312,7 @@ inline JsonDocument parse_string(std::string source) {
 }
 
 inline JsonDocument parse_file(const std::string& path) {
-    ZoneScoped;
+    // ZoneScoped;
     std::ifstream file(path, std::ios::ate);
     if (!file) throw std::runtime_error("Could not open file: " + path);
     
