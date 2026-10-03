@@ -21,6 +21,20 @@
 
 namespace json {
 
+enum class TapeType : uint64_t {
+    Null = 'n',
+    True = 't',
+    False = 'f',
+    Integer = 'i',
+    Float = 'd',
+    ArrayStart = '[',
+    ArrayEnd = ']',
+    ObjectStart = '{',
+    ObjectEnd = '}',
+    String = '"',
+    EndOfDocument = 'r',
+};
+
 struct ParsedDocument {
     std::string source;
     std::vector<uint64_t> tape;
@@ -34,15 +48,98 @@ class JsonValue {
 
     friend struct JsonDocument;
 
+    TapeType type() const {
+        return static_cast<TapeType>(doc->tape[tapePos] >> 56);
+    }
+
 public:
-    JsonValue operator[](std::string_view key) const;
-    JsonValue operator[](size_t index) const;
-    std::string_view getString() const;
-    // TODO: parse floats on demand because they're annoying, look into fast_float library
-    double getDouble() const;
-    int64_t getInt() const;
-    bool getBool() const;
-    bool isNull() const;
+    JsonValue operator[](std::string_view key) const {
+        size_t pos = tapePos + 1; //skip initial objectstart
+
+        while (true) {
+            TapeType t = static_cast<TapeType>(doc->tape[pos] >> 56);
+
+            if (t == TapeType::ObjectEnd) {
+                throw std::runtime_error("Key not found: " + std::string(key));
+            }
+
+            uint32_t strIdx = doc->tape[pos] & 0x00FFFFFFFFFFFFFFull;
+            const char* start = doc->source.data() + strIdx + 1;
+            const char *p = start;
+            while (*p != '"') {
+                ++p;
+            }
+            std::string_view key_in_doc(start, p - start);
+
+            ++pos;
+
+            if (key_in_doc == key) {
+                return JsonValue{ doc, pos };
+            }
+
+            //skipping the value after the non-matching key
+            TapeType valType = static_cast<TapeType>(doc->tape[pos] >> 56);
+            if (valType == TapeType::ObjectStart || valType == TapeType::ArrayStart) {
+                pos = (doc->tape[pos] & 0x00FFFFFFFFFFFFFFull) + 1;
+            } else {
+                ++pos;
+            }
+
+        }
+    }
+
+    JsonValue operator[](size_t index) const {
+        size_t pos =  tapePos + 1;
+
+        for (size_t i = 0; i < index; ++i) {
+            TapeType t = static_cast<TapeType>(doc->tape[pos] >> 56);
+
+            if (t == TapeType::ArrayEnd) {
+                throw std::runtime_error("Index out of bounds: " + std::to_string(index));
+            }
+
+            if (t == TapeType::ObjectStart || t == TapeType::ArrayStart) {
+                pos = (doc->tape[pos] & 0x00FFFFFFFFFFFFFFull) + 1;
+            } else {
+                ++pos;
+            }
+        }
+
+        return JsonValue{ doc, pos };
+
+    }
+
+    std::string_view getString() const {
+        uint32_t idx = doc->tape[tapePos] & 0x00FFFFFFFFFFFFFFull;
+        const char* start = doc->source.data() + idx + 1; // skip the opening quote
+        const char* p = start;
+        while (*p != '"') {
+            ++p;
+        }
+        return std::string_view(start, p - start);
+    }
+
+    double getDouble() const {
+        // lower 56 bits are the source offset, next tape word is the bits
+        uint32_t idx = doc->tape[tapePos] & 0x00FFFFFFFFFFFFFFull;
+        double result;
+        const char* p = doc->source.data() + idx;
+        result = std::strtod(p, nullptr);
+        return result;
+    }
+
+    int64_t getInt() const {
+        //the lower 56 bits of the tape entry contain the integer value
+        return static_cast<int64_t>(doc->tape[tapePos] & 0x00FFFFFFFFFFFFFFull);
+    }
+
+    bool getBool() const {
+        return type() == TapeType::True;
+    }
+
+    bool isNull() const {
+        return type() == TapeType::Null;
+    }
 };
 
 struct JsonDocument {
@@ -59,19 +156,6 @@ struct JsonDocument {
     }
 };
 
-enum class TapeType : uint64_t {
-    Null = 'n',
-    True = 't',
-    False = 'f',
-    Integer = 'i',
-    Float = 'd',
-    ArrayStart = '[',
-    ArrayEnd = ']',
-    ObjectStart = '{',
-    ObjectEnd = '}',
-    String = '"',
-    EndOfDocument = 'r',
-};
 
 class Parser {
     ParsedDocument& doc;
@@ -237,7 +321,7 @@ private:
 
     // parse up to 8 digits at once using SIMD
     uint32_t parse8Digits(const char* p) {
-        // ZoneScoped;
+        ZoneScoped;
         __m128i chunk = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
         
         // subtract '0' from each digit character
@@ -265,7 +349,7 @@ private:
     }
 
     void parseNumberLazy(uint32_t idx) {
-        // ZoneScoped;
+        ZoneScoped;
         const char* p = doc.source.data() + idx;
         bool negative = *p == '-';
         if (negative) p++;
@@ -301,7 +385,7 @@ private:
 //TODO: optimize both for memory usage
 
 inline JsonDocument parse_string(std::string source) {
-    // ZoneScoped;
+    ZoneScoped;
     source.resize(source.size() + 32, '\0');
     
     JsonDocument doc;
@@ -312,7 +396,7 @@ inline JsonDocument parse_string(std::string source) {
 }
 
 inline JsonDocument parse_file(const std::string& path) {
-    // ZoneScoped;
+    ZoneScoped;
     std::ifstream file(path, std::ios::ate);
     if (!file) throw std::runtime_error("Could not open file: " + path);
     
