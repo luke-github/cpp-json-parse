@@ -1,3 +1,4 @@
+#include <cstdint>
 #ifdef TRACY_ENABLE
 #include "third_party/tracy/public/tracy/Tracy.hpp"
 #else
@@ -9,28 +10,51 @@
 #include <iostream>
 
 int main(int argc, char* argv[]) {
-    if (argc < 2) {
-        std::cerr << "usage: parser <file.json>\n";
-        return 1;
-    }
 
-    std::ifstream file(argv[1]);
-    if (!file) {
-        std::cerr << "Could not open file: " << argv[1];
-    }
+//     std::string jsonString = R"({
+//   "success": true,
+//   "player": {
+//     "uuid": "3fa85f6457174562b3fc2c963f66afa6",
+//     "displayname": "string",
+//     "rank": "ADMIN",
+//     "packageRank": "MVP_PLUS",
+//     "newPackageRank": "MVP_PLUS",
+//     "monthlyPackageRank": "SUPERSTAR",
+//     "firstLogin": 0,
+//     "lastLogin": 0,
+//     "lastLogout": 0,
+//     "stats": {}
+//   }
+// })";
+    std::string jsonString = R"({
+    "name": "John Doe",
+    "age": 30,
+    "active": true,
+    "score": 98.6,
+    "address": {
+        "street": "123 Main St",
+        "city": "Springfield",
+        "zip": "12345"
+    },
+    "tags": ["admin", "user", "moderator"],
+    "loginCount": 1523,
+    "metadata": null
+    })";
 
-    std::string source((std::istreambuf_iterator<char>(file)), 
+
+    json::JsonDocument doc = json::parse_string(jsonString);
+
+    #ifdef TRACY_ENABLE
+    std::ifstream file("samples/twitter.json");
+    std::string source((std::istreambuf_iterator<char>(file)),
                         std::istreambuf_iterator<char>());
-
     for (int i = 0; i < 1000; ++i) {
-        FrameMark;
-        auto doc = json::parse_view(source);
+        ZoneScoped;
+        std::string padded = source;
+        padded.resize(padded.size() + 32, '\0');
+        json::JsonDocument doc = json::parse_string(std::move(padded));
     }
-
-    try {
-    } catch (const std::bad_variant_access& e) {
-        std::cerr << "Error: " << e.what() << "\n";
-    }
+    #endif
 
     return 0;
 }
