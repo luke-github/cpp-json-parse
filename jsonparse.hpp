@@ -88,7 +88,26 @@ public:
         }
     }
 
-    JsonValue operator[](size_t index) const;
+    JsonValue operator[](size_t index) const {
+        size_t pos =  tapePos + 1;
+
+        for (size_t i = 0; i < index; ++i) {
+            TapeType t = static_cast<TapeType>(doc->tape[pos] >> 56);
+
+            if (t == TapeType::ArrayEnd) {
+                throw std::runtime_error("Index out of bounds: " + std::to_string(index));
+            }
+
+            if (t == TapeType::ObjectStart || t == TapeType::ArrayStart) {
+                pos = (doc->tape[pos] & 0x00FFFFFFFFFFFFFFull) + 1;
+            } else {
+                ++pos;
+            }
+        }
+
+        return JsonValue{ doc, pos };
+
+    }
 
     std::string_view getString() const {
         uint32_t idx = doc->tape[tapePos] & 0x00FFFFFFFFFFFFFFull;
