@@ -14,4 +14,4 @@ clean:
 	rm -f $(TARGET)
 
 benchmark:
-	$(CXX) $(CXXFLAGS) -O2 -I third_party/rapidjson/include -o parserbenchmark $(SOURCES)
+	$(CXX) $(CXXFLAGS) -O2 -I third_party/rapidjson/include -o parserbenchmark benchmark.cpp
